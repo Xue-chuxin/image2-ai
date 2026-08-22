@@ -28,10 +28,18 @@ services:
     volumes:
       - image2_generated:/app/public/storage/generated
       - image2_uploads:/app/public/storage/uploads
+      - image2_private_storage:/app/storage/private
       - image2_chrome_profile:/app/chrome-profile
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
 
 volumes:
   image2_postgres_data:
   image2_generated:
   image2_uploads:
+  image2_private_storage:
   image2_chrome_profile:

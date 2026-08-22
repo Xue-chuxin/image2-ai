@@ -21,6 +21,9 @@ import {
 } from "lucide-react";
 import { clsx } from "clsx";
 import type { PublicAppSettings } from "@/lib/settings";
+
+/** 只把品牌展示字段传给客户端组件，避免把完整站点配置（存储/模型/路径等）序列化进页面。 */
+export type ShellBranding = Pick<PublicAppSettings, "siteTitle" | "siteSubtitle" | "siteLogoUrl">;
 import { AccountMenu } from "@/components/account-menu";
 import { InviteDialog } from "@/components/invite-dialog";
 import { CheckinDialog } from "@/components/checkin-dialog";
@@ -87,7 +90,7 @@ export function AppShell({
   user,
 }: {
   children: ReactNode;
-  settings: PublicAppSettings;
+  settings: ShellBranding;
   user?: ShellUser | null;
 }) {
   const pathname = usePathname();
@@ -96,7 +99,7 @@ export function AppShell({
     return <>{children}</>;
   }
 
-  if (pathname.startsWith("/signin") || pathname.startsWith("/signup")) {
+  if (pathname.startsWith("/signin") || pathname.startsWith("/signup") || pathname.startsWith("/reset-password")) {
     return <AuthShell settings={settings}>{children}</AuthShell>;
   }
 
@@ -107,7 +110,7 @@ export function AppShell({
   );
 }
 
-function Brand({ settings }: { settings: PublicAppSettings }) {
+function Brand({ settings }: { settings: ShellBranding }) {
   return (
     <Link href="/" className="flex items-center gap-2.5 px-2">
       <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-brand-400 to-brand-600 text-white shadow-chip">
@@ -132,7 +135,7 @@ function WorkspaceShell({
   pathname,
 }: {
   children: ReactNode;
-  settings: PublicAppSettings;
+  settings: ShellBranding;
   user?: ShellUser | null;
   pathname: string;
 }) {
@@ -313,7 +316,7 @@ function WorkspaceShell({
   );
 }
 
-function AuthShell({ children, settings }: { children: ReactNode; settings: PublicAppSettings }) {
+function AuthShell({ children, settings }: { children: ReactNode; settings: ShellBranding }) {
   return (
     <div className="flex min-h-dvh flex-col">
       <header className="flex h-16 items-center justify-between px-5 md:px-8">

@@ -625,8 +625,17 @@ function verifyWechatNotifySignature(request: Request, rawBody: string, publicKe
   if (!timestamp || !nonce || !signature) {
     return false;
   }
+  // 时间戳新鲜度：微信建议拒绝偏差超过 5 分钟的通知，降低重放面。
+  const timestampSeconds = Number(timestamp);
+  if (!Number.isFinite(timestampSeconds) || Math.abs(Date.now() / 1000 - timestampSeconds) > 5 * 60) {
+    return false;
+  }
   const message = `${timestamp}\n${nonce}\n${rawBody}\n`;
-  return createVerify("RSA-SHA256").update(message, "utf8").verify(publicKey, signature, "base64");
+  try {
+    return createVerify("RSA-SHA256").update(message, "utf8").verify(publicKey, signature, "base64");
+  } catch {
+    return false;
+  }
 }
 
 function decryptWechatResource(resource: any, apiV3Key: string) {
@@ -910,6 +919,9 @@ export async function parsePaymentNotify(provider: PaymentProviderName, request:
     if (!timingSafeEqualStr(sign, values.sign || "")) {
       throw new Error("易支付回调签名错误。");
     }
+    if (values.pid && settings.epay.pid && values.pid !== settings.epay.pid) {
+      throw new Error("易支付回调商户号不匹配。");
+    }
     if (!["TRADE_SUCCESS", "1"].includes(values.trade_status || values.status || "")) {
       throw new Error("易支付订单未成功。");
     }
@@ -929,6 +941,10 @@ export async function parsePaymentNotify(provider: PaymentProviderName, request:
     const values = Object.fromEntries(new URLSearchParams(body).entries());
     if (!verifyAlipayParams(values, settings.alipayF2f.alipayPublicKey || "")) {
       throw new Error("支付宝回调签名错误。");
+    }
+    // 支付宝官方验签清单要求校验 app_id，防止同一公钥下其它应用的通知被误入账。
+    if (values.app_id && values.app_id !== settings.alipayF2f.appId) {
+      throw new Error("支付宝回调 app_id 不匹配。");
     }
     if (values.trade_status !== "TRADE_SUCCESS" && values.trade_status !== "TRADE_FINISHED") {
       throw new Error("支付宝订单未成功。");
@@ -954,12 +970,19 @@ export async function parsePaymentNotify(provider: PaymentProviderName, request:
     if (transaction.trade_state !== "SUCCESS") {
       throw new Error("微信支付订单未成功。");
     }
+    if (
+      (transaction.mchid && transaction.mchid !== settings.wechatPay.mchId) ||
+      (transaction.appid && transaction.appid !== settings.wechatPay.appId)
+    ) {
+      throw new Error("微信支付回调商户号或 appid 不匹配。");
+    }
     return {
       ok: true,
       provider,
       orderNo: transaction.out_trade_no,
       providerTradeNo: transaction.transaction_id,
-      amountCents: Number(transaction.amount?.payer_total || transaction.amount?.total || 0),
+      // 以订单金额 total 为准与本地订单比对；payer_total 是用户使用优惠券后的实付额，会导致金额校验误判。
+      amountCents: Number(transaction.amount?.total || transaction.amount?.payer_total || 0),
       currency: transaction.amount?.currency || "CNY",
       rawPayload: transaction,
     };
@@ -978,9 +1001,24 @@ export async function capturePayPalOrder(orderNo: string, paypalOrderId: string)
       "Content-Type": "application/json",
     },
   });
-  const payload = (await response.json().catch(() => ({}))) as any;
+  let payload = (await response.json().catch(() => ({}))) as any;
   if (!response.ok || payload.status !== "COMPLETED") {
-    throw new Error(payload.message || "PayPal Capture 失败。");
+    // 已捕获（用户刷新返回页 / 上次入账步骤失败）：改为查询订单，用已完成的捕获结果继续入账，
+    // 避免 PayPal 已扣款而本地订单永远停留在待支付。
+    const alreadyCaptured =
+      response.status === 422 &&
+      Array.isArray(payload?.details) &&
+      payload.details.some((detail: any) => detail?.issue === "ORDER_ALREADY_CAPTURED");
+    if (!alreadyCaptured) {
+      throw new Error(payload.message || "PayPal Capture 失败。");
+    }
+    const orderResponse = await fetch(`${paypalBaseUrl(settings.paypal.mode)}/v2/checkout/orders/${encodeURIComponent(paypalOrderId)}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    payload = (await orderResponse.json().catch(() => ({}))) as any;
+    if (!orderResponse.ok || payload.status !== "COMPLETED") {
+      throw new Error(payload.message || "PayPal 订单状态查询失败。");
+    }
   }
 
   const unit = payload.purchase_units?.[0];

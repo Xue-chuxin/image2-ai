@@ -12,21 +12,21 @@ describe.skipIf(!hasDb)("图片二创鉴权（createReferenceFromGeneratedImage�
   it("空 imageId 抛 BAD_REQUEST(400)", async () => {
     const user = await createUser();
     await expect(
-      createReferenceFromGeneratedImage({ userId: user.id, imageId: "  ", origin: "http://localhost" }),
+      createReferenceFromGeneratedImage({ userId: user.id, imageId: "  " }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST", status: 400 });
   });
 
   it("图片不存在抛 NOT_FOUND(404)", async () => {
     const user = await createUser();
     await expect(
-      createReferenceFromGeneratedImage({ userId: user.id, imageId: "nope", origin: "http://localhost" }),
+      createReferenceFromGeneratedImage({ userId: user.id, imageId: "nope" }),
     ).rejects.toMatchObject({ code: "NOT_FOUND", status: 404 });
   });
 
   it("已删除的图片抛 NOT_FOUND(404)", async () => {
     const { image, job } = await createGeneratedImage({ isDeleted: true });
     await expect(
-      createReferenceFromGeneratedImage({ userId: job.userId, imageId: image.id, origin: "http://localhost" }),
+      createReferenceFromGeneratedImage({ userId: job.userId, imageId: image.id }),
     ).rejects.toMatchObject({ code: "NOT_FOUND", status: 404 });
   });
 
@@ -34,7 +34,7 @@ describe.skipIf(!hasDb)("图片二创鉴权（createReferenceFromGeneratedImage�
     const other = await createUser();
     const { image } = await createGeneratedImage({ isPublic: false });
     await expect(
-      createReferenceFromGeneratedImage({ userId: other.id, imageId: image.id, origin: "http://localhost" }),
+      createReferenceFromGeneratedImage({ userId: other.id, imageId: image.id }),
     ).rejects.toMatchObject({ code: "FORBIDDEN", status: 403 });
   });
 
@@ -42,7 +42,7 @@ describe.skipIf(!hasDb)("图片二创鉴权（createReferenceFromGeneratedImage�
     const other = await createUser();
     const { image } = await createGeneratedImage({ isPublic: true, takenDownAt: new Date() });
     await expect(
-      createReferenceFromGeneratedImage({ userId: other.id, imageId: image.id, origin: "http://localhost" }),
+      createReferenceFromGeneratedImage({ userId: other.id, imageId: image.id }),
     ).rejects.toMatchObject({ code: "FORBIDDEN", status: 403 });
   });
 });

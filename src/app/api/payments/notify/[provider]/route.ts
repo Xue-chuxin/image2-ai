@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { isAppError } from "@/lib/app-error";
 import { markRechargeOrderPaidByPayment } from "@/lib/billing";
 import { recordPaymentEvent } from "@/lib/payment-diagnostics";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { normalizePaymentProvider, parsePaymentNotify } from "@/lib/payments";
 import type { PaymentProviderName } from "@/lib/payments";
 
@@ -70,7 +71,12 @@ async function handle(request: Request, context: RouteContext) {
       console.error("[payment-notify]", error);
     }
     const diagnosticMessage = error instanceof Error ? error.message : "支付回调处理失败";
-    if (provider) {
+    // 回调端点无需鉴权：失败事件按来源限流写入，避免垃圾请求无限制撑大 PaymentEvent 表。
+    const failureLimit = checkRateLimit(request, `payment:notify-failed:${provider || "unknown"}`, {
+      limit: 30,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (provider && failureLimit.ok) {
       await recordPaymentEvent({
         provider,
         eventType: "notify",

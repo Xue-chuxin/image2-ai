@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { getAppErrorMessage, getAppErrorStatus } from "@/lib/app-error";
 import { getUserSession } from "@/lib/auth";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { listUserLikeKeys, toggleLike } from "@/lib/gallery-social";
 
 export async function GET() {
@@ -25,6 +26,18 @@ export async function POST(request: Request) {
   const session = await getUserSession();
   if (!session) {
     return NextResponse.json({ ok: false, error: "请先登录后再点赞。" }, { status: 401 });
+  }
+
+  const rateLimit = checkRateLimit(request, `gallery:like:${session.userId}`, {
+    perUser: true,
+    limit: 60,
+    windowMs: 10 * 60 * 1000,
+  });
+  if (!rateLimit.ok) {
+    return NextResponse.json(
+      { ok: false, error: rateLimit.message },
+      { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSeconds) } },
+    );
   }
 
   try {

@@ -17,6 +17,7 @@ docs/
 public/generated/
 public/uploads/
 public/storage/*
+storage/
 !public/storage/.gitkeep
 output/
 dev-server.err

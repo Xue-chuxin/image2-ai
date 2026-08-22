@@ -56,7 +56,10 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         />
       </head>
       <body>
-        <AppShell settings={settings} user={user}>
+        <AppShell
+          settings={{ siteTitle: settings.siteTitle, siteSubtitle: settings.siteSubtitle, siteLogoUrl: settings.siteLogoUrl }}
+          user={user}
+        >
           {children}
         </AppShell>
       </body>

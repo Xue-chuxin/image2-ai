@@ -18,6 +18,7 @@ export async function POST(request: Request) {
   }
 
   const rateLimit = checkRateLimit(request, `upload:reference:${session.userId}`, {
+    perUser: true,
     limit: 20,
     windowMs: 10 * 60 * 1000,
   });

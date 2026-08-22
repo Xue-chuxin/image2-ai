@@ -27,6 +27,7 @@ export async function POST(request: Request, context: RouteContext) {
   }
 
   const rateLimit = checkRateLimit(request, `remix:${session.userId}`, {
+    perUser: true,
     limit: 20,
     windowMs: 10 * 60 * 1000,
   });
@@ -42,7 +43,6 @@ export async function POST(request: Request, context: RouteContext) {
     const image = await createReferenceFromGeneratedImage({
       userId: session.userId,
       imageId: id,
-      origin: new URL(request.url).origin,
     });
     return NextResponse.json({ ok: true, image });
   } catch (error) {

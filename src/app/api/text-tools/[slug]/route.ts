@@ -25,6 +25,7 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
   }
 
   const rateLimit = checkRateLimit(request, `text-tool:${tool.slug}:${session.userId}`, {
+    perUser: true,
     limit: 20,
     windowMs: 10 * 60 * 1000,
   });

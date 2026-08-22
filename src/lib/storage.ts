@@ -143,7 +143,9 @@ export function createLocalStorageService(config: StorageRuntimeConfig): Storage
 
       const filename = createGeneratedFilename(input.ownerId, input.filename, input.mimeType);
       const namespacePrefix = getNamespacePrefix(config, input.namespace);
-      const directory = path.join(config.localBaseDir, namespacePrefix);
+      const isPrivate = input.namespace === "payment-proof";
+      // 私有文件写入 localPrivateBaseDir（永不位于 public/ 下），只能经 /storage 路由鉴权读取。
+      const directory = path.join(isPrivate ? config.localPrivateBaseDir : config.localBaseDir, namespacePrefix);
       const thumbnailDirectory = path.join(directory, "thumbs");
 
       await mkdir(directory, { recursive: true });
@@ -152,9 +154,19 @@ export function createLocalStorageService(config: StorageRuntimeConfig): Storage
       const metadata = await inspectImage(input.buffer);
       const publicUrlPrefix = getLocalPublicUrlPrefix(config);
 
-      if (input.namespace !== "payment-proof") {
+      if (!isPrivate) {
         await mkdir(thumbnailDirectory, { recursive: true });
         await writeFile(path.join(thumbnailDirectory, filename), await createThumbnail(input.buffer));
+      }
+
+      if (isPrivate) {
+        return {
+          url: `/storage/${namespacePrefix}/${filename}`,
+          width: metadata.width,
+          height: metadata.height,
+          fileSize: input.buffer.byteLength,
+          mimeType: input.mimeType,
+        };
       }
 
       return {

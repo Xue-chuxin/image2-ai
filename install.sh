@@ -62,7 +62,9 @@ done
 set_env() { # key val file
   local tmp
   tmp="$(mktemp)"
-  awk -v k="$1" -v v="$2" '
+  # 通过 ENVIRON 传值：awk -v 会解释反斜杠转义，含 \ 的密码会被改写；写入时转义 \ 和 " 以保持字面值。
+  SET_ENV_KEY="$1" SET_ENV_VAL="$2" awk '
+    BEGIN { k=ENVIRON["SET_ENV_KEY"]; v=ENVIRON["SET_ENV_VAL"]; gsub(/\\/, "\\\\", v); gsub(/"/, "\\\"", v) }
     $0 ~ "^"k"=" { print k"=\""v"\""; d=1; next } { print }
     END{ if(!d) print k"=\""v"\"" }' "$3" > "$tmp" && mv "$tmp" "$3"
 }
@@ -73,9 +75,12 @@ gen_secret() {
     openssl rand -hex 24
   elif [ -r /dev/urandom ] && command -v xxd >/dev/null 2>&1; then
     head -c 32 /dev/urandom | xxd -p | tr -d '\n'
+  elif [ -r /dev/urandom ] && command -v od >/dev/null 2>&1; then
+    head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'
   else
-    echo "警告：未找到 openssl / xxd，回退使用较弱的随机源生成密钥，建议安装 openssl 后重新生成。" >&2
-    echo "$(date +%s)$RANDOM$RANDOM$RANDOM$RANDOM" | tr -d '\n'
+    # 不再回退到 date/$RANDOM 这类可预测来源：登录密钥和加密密钥一旦可猜测，整站会话与密文都会失守。
+    echo "错误：未找到 openssl / xxd / od，无法生成安全随机密钥。请安装 openssl 后重试。" >&2
+    exit 1
   fi
 }
 
@@ -255,6 +260,7 @@ if [ "$SKIP_GENERATE" -eq 0 ]; then
   echo ""
   echo "正在生成 $ENV_FILE ..."
   cp "$EXAMPLE_FILE" "$ENV_FILE"
+  chmod 600 "$ENV_FILE"
   set_env "AUTH_SECRET" "$auth_secret" "$ENV_FILE"
   set_env "SETTINGS_ENCRYPTION_KEY" "$settings_key" "$ENV_FILE"
   set_env "NEXT_PUBLIC_SITE_URL" "$site_url" "$ENV_FILE"

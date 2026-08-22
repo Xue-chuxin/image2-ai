@@ -374,7 +374,7 @@ STORAGE_UPLOADS_PREFIX="uploads"
 
 生成图、参考图和支付凭证统一通过 `StorageService` 保存。OSS、COS、S3 已预留配置字段，但当前版本尚未接入对应 SDK。
 
-Docker Compose 默认会把生成图和上传图分别持久化到 `/app/public/storage/generated` 和 `/app/public/storage/uploads`。如果你在后台或环境变量里修改了 `STORAGE_LOCAL_BASE_DIR`、`STORAGE_GENERATED_PREFIX` 或 `STORAGE_UPLOADS_PREFIX`，需要同步调整自己的 Compose volume 挂载路径。
+Docker Compose 默认会把生成图和上传图分别持久化到 `/app/public/storage/generated` 和 `/app/public/storage/uploads`，私有文件（支付凭证等）持久化到 `/app/storage/private`（`STORAGE_LOCAL_PRIVATE_DIR`，必须位于 `public/` 之外，只经 `/storage` 路由鉴权读取）。如果你在后台或环境变量里修改了 `STORAGE_LOCAL_BASE_DIR`、`STORAGE_GENERATED_PREFIX` 或 `STORAGE_UPLOADS_PREFIX`，需要同步调整自己的 Compose volume 挂载路径。
 
 
 ## 生产部署建议

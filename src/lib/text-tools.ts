@@ -1,3 +1,4 @@
+import { describeUpstreamFailure } from "@/lib/upstream-error";
 import { getDeepSeekRuntimeConfig } from "@/lib/settings";
 
 export type TextToolSlug = "xhs-copy" | "reply" | "wechat-title" | "writing";
@@ -320,8 +321,7 @@ export async function runTextTool(tool: TextToolDef, input: string, option: stri
     });
 
     if (!response.ok) {
-      const message = await response.text();
-      throw new Error(message || `DeepSeek 请求失败：${response.status}`);
+      throw new Error(await describeUpstreamFailure("DeepSeek", response));
     }
 
     const data = (await response.json()) as DeepSeekChatResponse;

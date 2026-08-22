@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { jsonError } from "@/lib/app-error";
-import { changePasswordForSession, getAdminSession, getUserSession } from "@/lib/auth";
+import { changePasswordForSession, getAdminSession, getUserSession, setAdminSessionCookie, setUserSessionCookie } from "@/lib/auth";
 import { checkRateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
@@ -33,14 +33,21 @@ export async function POST(request: Request) {
   }
 
   try {
-    await changePasswordForSession({
+    const updated = await changePasswordForSession({
       userId: session.userId,
       role: role === "admin" ? "ADMIN" : "USER",
       currentPassword: payload?.currentPassword || "",
       newPassword: payload?.newPassword || "",
     });
 
-    return NextResponse.json({ ok: true });
+    const response = NextResponse.json({ ok: true });
+    // 改密后旧会话（含本设备）全部失效，这里为当前设备重新签发。
+    if (role === "admin") {
+      setAdminSessionCookie(response, updated, request);
+    } else {
+      setUserSessionCookie(response, updated, request);
+    }
+    return response;
   } catch (error) {
     return jsonError(error, "修改密码失败。");
   }

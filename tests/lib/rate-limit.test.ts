@@ -64,12 +64,42 @@ describe("checkRateLimit", () => {
     expect(checkRateLimit(req, "rl-expire", options).ok).toBe(true);
   });
 
-  it("不同 IP 互不影响", () => {
-    const options = { limit: 1, windowMs: 60_000 };
-    expect(checkRateLimit(makeRequest("5.5.5.5"), "rl-ip", options).ok).toBe(true);
-    // 同一 action 但不同 IP，应各自计数，不应被上一个 IP 打满。
-    expect(checkRateLimit(makeRequest("6.6.6.6"), "rl-ip", options).ok).toBe(true);
-    // 第一个 IP 再次请求则被限。
-    expect(checkRateLimit(makeRequest("5.5.5.5"), "rl-ip", options).ok).toBe(false);
+  it("TRUST_PROXY=true 时不同代理头 IP 互不影响", () => {
+    vi.stubEnv("TRUST_PROXY", "true");
+    try {
+      const options = { limit: 1, windowMs: 60_000 };
+      expect(checkRateLimit(makeRequest("5.5.5.5"), "rl-ip", options).ok).toBe(true);
+      // 同一 action 但不同 IP，应各自计数，不应被上一个 IP 打满。
+      expect(checkRateLimit(makeRequest("6.6.6.6"), "rl-ip", options).ok).toBe(true);
+      // 第一个 IP 再次请求则被限。
+      expect(checkRateLimit(makeRequest("5.5.5.5"), "rl-ip", options).ok).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("未设置 TRUST_PROXY 时忽略可伪造的代理头：换 X-Forwarded-For 不能重置限流", () => {
+    vi.stubEnv("TRUST_PROXY", "");
+    try {
+      const options = { limit: 1, windowMs: 60_000 };
+      expect(checkRateLimit(makeRequest("7.7.7.7"), "rl-untrusted", options).ok).toBe(true);
+      expect(checkRateLimit(makeRequest("8.8.8.8"), "rl-untrusted", options).ok).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("perUser 限流只按 action 分桶，不叠加 IP", () => {
+    vi.stubEnv("TRUST_PROXY", "true");
+    try {
+      const options = { limit: 1, windowMs: 60_000, perUser: true };
+      expect(checkRateLimit(makeRequest("9.9.9.9"), "rl-user:usr_1", options).ok).toBe(true);
+      // 同一用户换 IP 仍然被限。
+      expect(checkRateLimit(makeRequest("10.10.10.10"), "rl-user:usr_1", options).ok).toBe(false);
+      // 其他用户不受影响。
+      expect(checkRateLimit(makeRequest("9.9.9.9"), "rl-user:usr_2", options).ok).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

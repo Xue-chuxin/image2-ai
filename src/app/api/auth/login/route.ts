@@ -53,7 +53,7 @@ export async function POST(request: Request) {
       credits,
     });
 
-    setUserSessionCookie(response, { id: user.id, email: user.email || email }, request);
+    setUserSessionCookie(response, { id: user.id, email: user.email || email, passwordHash: user.passwordHash }, request);
     return response;
   } catch (error) {
     return jsonError(error, intent === "register" ? "注册失败，请检查邮箱验证码。" : "登录失败，请检查邮箱和密码。");

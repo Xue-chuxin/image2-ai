@@ -89,12 +89,9 @@ async function main() {
         authorName: prompt.authorName,
         sourceName: prompt.sourceName,
         sourceUrl: prompt.sourceUrl || null,
-        sortOrder: promptCards.indexOf(prompt) * 10,
-        isActive: true,
-        isDeleted: false,
-        takenDownAt: null,
-        takenDownReason: null,
-        publishedAt: new Date()
+        sortOrder: promptCards.indexOf(prompt) * 10
+        // 注意：update 分支不再重置 isActive / isDeleted / takenDownAt 等运营状态，
+        // 避免重复执行 seed 时把管理员已下架/删除的示例内容重新上线。
       },
       create: {
         id: `curated_${prompt.slug}`,

@@ -1,3 +1,4 @@
+import { publicDisplayName } from "@/lib/public-display";
 import { prisma } from "@/lib/db";
 
 export type LeaderboardWork = {
@@ -65,7 +66,7 @@ export function aggregateCreators(entries: CreatorLikeEntry[], limit: number): L
 
 function resolveAuthor(image: any): { name: string; avatar: string | null } {
   const user = image.job?.user;
-  const name = user?.displayName?.trim() || user?.email?.split("@")[0] || "创作者";
+  const name = publicDisplayName(user?.displayName, user?.email);
   return { name, avatar: user?.avatarUrl ?? null };
 }
 

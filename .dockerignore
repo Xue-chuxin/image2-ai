@@ -6,6 +6,8 @@ node_modules
 output
 public/uploads
 public/generated
+public/storage
+storage
 dev-server.log
 dev-server.err
 dev-server.out.log

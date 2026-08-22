@@ -3,6 +3,7 @@ import sharp from "sharp";
 import { AppError } from "@/lib/app-error";
 import { prisma } from "@/lib/db";
 import { deleteReferenceImageFiles, saveReferenceImage } from "@/lib/storage";
+import { readStoredImage } from "@/lib/stored-image";
 
 export const MAX_REFERENCE_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_REFERENCE_IMAGES_PER_JOB = 4;
@@ -141,39 +142,28 @@ export async function createUploadedReferenceImage({
   return serializeUploadedImage(image);
 }
 
-/** 把存储 URL 解析为可 server 端抓取的绝对地址；相对路径按站点 origin 拼接。 */
-function toAbsoluteStoredUrl(sourceUrl: string, origin: string): string {
-  if (/^https?:\/\//i.test(sourceUrl)) {
-    return sourceUrl;
-  }
-  return `${origin.replace(/\/+$/, "")}/${sourceUrl.replace(/^\/+/, "")}`;
-}
-
 /**
  * 把一张已存在的存储图片（generated 输出图）复刻为当前用户的参考图，用于「生成变体/二创」。
- * sourceUrl 由服务端根据图片记录取出（用户仅提供 imageId），因此不存在任意 URL 抓取（SSRF）风险。
+ * sourceUrl 由服务端根据图片记录取出（用户仅提供 imageId）；读取走存储层（本地磁盘 / 对象存储），
+ * 不再按请求 Host 拼 URL 回抓，避免 Host 头可控导致的 SSRF。
  * 复用 createUploadedReferenceImage 的体积/真实类型校验与落库。
  */
 export async function createReferenceImageFromSourceUrl({
   userId,
   sourceUrl,
-  origin,
 }: {
   userId: string;
   sourceUrl: string;
-  origin: string;
 }): Promise<UploadedReferenceImageView> {
-  const absoluteUrl = toAbsoluteStoredUrl(sourceUrl, origin);
-  let response: Response;
+  let buffer: Buffer;
   try {
-    response = await fetch(absoluteUrl);
-  } catch {
+    buffer = (await readStoredImage(sourceUrl)).buffer;
+  } catch (error) {
+    if (error instanceof AppError) {
+      throw error;
+    }
     throw new AppError("BAD_REQUEST", "无法读取原图，请稍后再试。", 400);
   }
-  if (!response.ok) {
-    throw new AppError("BAD_REQUEST", "无法读取原图，请稍后再试。", 400);
-  }
-  const buffer = Buffer.from(await response.arrayBuffer());
   return createUploadedReferenceImage({ userId, buffer });
 }
 
@@ -184,11 +174,9 @@ export async function createReferenceImageFromSourceUrl({
 export async function createReferenceFromGeneratedImage({
   userId,
   imageId,
-  origin,
 }: {
   userId: string;
   imageId: string;
-  origin: string;
 }): Promise<UploadedReferenceImageView> {
   const cleanId = typeof imageId === "string" ? imageId.trim() : "";
   if (!cleanId) {
@@ -216,7 +204,7 @@ export async function createReferenceFromGeneratedImage({
     throw new AppError("FORBIDDEN", "无权使用该图片作为参考图。", 403);
   }
 
-  return createReferenceImageFromSourceUrl({ userId, sourceUrl: image.url, origin });
+  return createReferenceImageFromSourceUrl({ userId, sourceUrl: image.url });
 }
 
 const REFERENCE_IMAGE_PURGE_BATCH = 200;

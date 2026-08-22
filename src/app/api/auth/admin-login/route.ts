@@ -45,7 +45,7 @@ export async function POST(request: Request) {
 
     await markAdminLoggedIn(user.id);
     const response = NextResponse.json({ ok: true });
-    setAdminSessionCookie(response, { id: user.id, email: user.email }, request);
+    setAdminSessionCookie(response, { id: user.id, email: user.email, passwordHash: user.passwordHash }, request);
     return response;
   } catch (error) {
     // AppError（如管理员初始化的配置提示）会透传文案，其余异常返回通用文案 + 记日志。
