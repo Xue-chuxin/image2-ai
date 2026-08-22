@@ -4,6 +4,17 @@
 
 ## 未发布
 
+- 安全审计修复批次（含一处数据库迁移；新增可选环境变量 `TRUST_PROXY`、`STORAGE_LOCAL_PRIVATE_DIR`）：
+  - **公开画廊不再泄露作者邮箱**：公开作品/收藏/评论/榜单接口删除 `authorEmail` 字段，无昵称时展示脱敏后的邮箱本地部分（如 `xi***g`）；公开画廊搜索不再按作者邮箱匹配，避免未登录用户枚举邮箱。管理后台作品列表仍保留作者邮箱。
+  - **支付凭证不再落在 `public/` 下**：新增私有存储目录（默认 `storage/private`，Docker 以 `image2_private_storage` 卷持久化），`payment-proof` 命名空间只能经 `/storage` 路由鉴权读取，堵住 Next 静态文件服务绕过鉴权直出凭证的问题；历史文件仍可经鉴权路由回退读取。
+  - **生图任务状态机原子化**：重试、进入生成、上传、完成四个状态翻转全部改为带状态守卫的 `updateMany`，修复并发重试导致积分被重复冻结、stale 回收与执行器并发导致「已退款又扣费」的问题；重试时积分不足会把任务恢复为 FAILED 而不是留下一个未冻结积分的 QUEUED 任务。
+  - **会话可撤销**：`getAdminSession` / `getUserSession` 每次请求回源确认用户仍存在、角色未变；会话内嵌密码版本指纹，修改/重置密码后其它设备的旧会话立即失效（当前设备自动换发）。生产环境会话 Cookie 默认 `Secure`（可用 `AUTH_COOKIE_SECURE=false` 关闭）。
+  - **限流不再信任可伪造的代理头**：仅在 `TRUST_PROXY=true` 时读取 `X-Forwarded-For` 等头；按用户 ID 的限流不再叠加 IP 分桶，换 IP 头不能重置额度；验证码发送新增来源整体上限；点赞、评论、支付回调失败事件新增限流。
+  - **SSRF 加固**：中转站返回的图片 URL 下载前校验协议、拦截私网/回环/云元数据地址、限制体积并校验确为图片；「生成变体」改为直接从存储层读取原图，不再按请求 Host 回抓。
+  - **支付回调补充校验**：支付宝 `app_id`、易支付 `pid`、微信 `mchid/appid` 与时间戳新鲜度；微信金额改用订单金额 `total` 比对（此前用实付额 `payer_total`，用户使用优惠券会导致入账失败）；PayPal 重复 Capture（`ORDER_ALREADY_CAPTURED`）时改为查询订单状态继续入账，避免已扣款但本地订单永远待支付。
+  - **其它**：全站安全响应头（`nosniff`、`X-Frame-Options`、`Referrer-Policy`、HSTS、`Permissions-Policy`）并关闭 `X-Powered-By`；根布局不再把完整站点配置序列化到客户端（只传品牌字段）；修复 Windows 下 ChatGPT Web 配置的用户数据目录可注入 PowerShell 命令的问题；DeepSeek 上游错误只回传状态码与脱敏摘要；邮件 `From` 显示名加引号转义；`/api/admin/chatgpt-web/*` 不再透出底层异常；`install.sh` 找不到安全随机源时直接报错而不是回退到可预测密钥，`.env.production` 自动 `chmod 600`，特殊字符密码写入正确；PBKDF2 迭代次数与密码长度加上下界；`prisma/seed.ts` 重复执行不再把已下架示例作品重新上线；Docker 增加健康检查与 `/api/health` 探针。
+  - **数据库迁移**：`GeneratedImage.jobId` 补索引。升级后执行 `npm run db:migrate`（Docker 部署会在容器启动时自动迁移）。
+- 新增「忘记密码」：`/reset-password` 页面与 `POST /api/auth/password/reset`，通过邮箱验证码（`purpose=password_reset`）重设密码；通过第三方账号注册、尚未设置密码的用户也可借此设置密码。邮箱未注册时接口静默返回成功，不暴露注册状态。
 - 安全加固批次（支付与接口鉴权，含一处数据库迁移）：
   - 支付回调强制校验渠道「已启用且完整配置」：`parsePaymentNotify` 处理前先判定对应渠道是否启用且必填项齐全，未配置时直接拒绝，避免密钥为空时易支付回调签名可被伪造而伪造到账；易支付验签由普通字符串比较改为时序安全比较（`timingSafeEqual`）。
   - 已取消订单收到有效支付时补发积分：`markRechargeOrderPaidByPayment` 允许 `CANCELED` 状态在金额/币种一致的成功支付下正常入账（取消仅将 `PENDING` 翻为 `CANCELED`、并无任何退款动作，迟到或并发的成功支付说明用户确已付款），避免「钱付了积分不发」的静默吞钱；原有 CAS 幂等与金额、币种校验保持不变。

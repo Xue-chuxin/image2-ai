@@ -19,6 +19,7 @@ export async function POST(request: Request) {
   }
 
   const rateLimit = checkRateLimit(request, `billing:create-order:${session.userId}`, {
+    perUser: true,
     limit: 10,
     windowMs: 10 * 60 * 1000,
   });

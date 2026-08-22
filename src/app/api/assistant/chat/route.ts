@@ -18,6 +18,7 @@ export async function POST(request: Request) {
   }
 
   const rateLimit = checkRateLimit(request, `assistant:chat:${session.userId}`, {
+    perUser: true,
     limit: 30,
     windowMs: 10 * 60 * 1000,
   });

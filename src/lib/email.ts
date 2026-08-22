@@ -60,8 +60,15 @@ function encodeHeader(value: string) {
 
 function formatAddress(email: string, name?: string) {
   const cleanEmail = escapeHeader(email);
-  const cleanName = name ? encodeHeader(name) : "";
-  return cleanName ? `${cleanName} <${cleanEmail}>` : cleanEmail;
+  const rawName = name ? escapeHeader(name) : "";
+  if (!rawName) {
+    return cleanEmail;
+  }
+  // 显示名里的 < > " ( ) , ; : 等特殊字符会破坏地址语法：ASCII 名称一律加引号并转义，非 ASCII 走 RFC 2047 编码。
+  const cleanName = /^[\x00-\x7F]*$/.test(rawName)
+    ? `"${rawName.replace(/["\\]/g, (char) => `\\${char}`)}"`
+    : encodeHeader(rawName);
+  return `${cleanName} <${cleanEmail}>`;
 }
 
 function dotStuff(value: string) {

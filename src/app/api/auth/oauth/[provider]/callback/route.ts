@@ -96,7 +96,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ prov
 
     const response = NextResponse.redirect(`${baseUrl}${SUCCESS_PATH}`);
     clearOAuthCookies(response, request);
-    setUserSessionCookie(response, { id: user.id, email: user.email || "" }, request);
+    setUserSessionCookie(response, { id: user.id, email: user.email || "", passwordHash: user.passwordHash }, request);
     return response;
   } catch (error) {
     const message = error instanceof AppError ? error.message : "第三方登录失败，请稍后再试。";

@@ -18,7 +18,10 @@ v0.2.0 是一次大版本界面重构，升级前请完整阅读本节：
 - 确认当前项目目录是通过 Git 克隆的仓库。
 - 确认本地没有未提交的二开改动：`git status --short`。
 - 备份 PostgreSQL 数据库。
-- 备份本地图片目录，默认是 `public/storage`；Docker 部署默认持久化 `/app/public/storage/generated` 和 `/app/public/storage/uploads` 两个 Compose volume。
+- 备份本地图片目录，默认是 `public/storage`；Docker 部署默认持久化 `/app/public/storage/generated`、`/app/public/storage/uploads` 和 `/app/storage/private`（私有文件）三个 Compose volume。
+- 若部署在 Nginx / Caddy / Cloudflare 等可信反向代理之后，升级后请在 `.env.production` 增加 `TRUST_PROXY="true"`，否则限流会把所有请求视为同一来源（更保守，但共用同一额度）。直接暴露端口的部署保持为空。
+- 生产环境会话 Cookie 现在默认带 `Secure`；如果你确实通过纯 HTTP 访问（例如内网），需设置 `AUTH_COOKIE_SECURE="false"`，否则登录后 Cookie 不会被浏览器保存。
+- 第三方登录（GitHub / Google）在生产环境请确保 `NEXT_PUBLIC_SITE_URL` 已配置为公网地址，不再从 `X-Forwarded-Host` 推断。
 - 查看 `CHANGELOG.md`，确认是否有新的环境变量、数据库迁移或破坏性变更。
 
 ## 源码部署升级

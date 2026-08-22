@@ -1,13 +1,14 @@
-import { readFile } from "fs/promises";
-import { existsSync } from "fs";
-import path from "path";
+import sharp from "sharp";
 
+import { AppError } from "@/lib/app-error";
 import { generateWithChatGPTWeb } from "@/lib/chatgpt-web";
+import { fetchRemoteImage } from "@/lib/safe-fetch";
+import { readStoredImage } from "@/lib/stored-image";
+import { sanitizeUpstreamMessage } from "@/lib/upstream-error";
 import {
   getOpenAICompatibleRuntimeChannels,
   getPublicAppSettings,
   getStabilityAiRuntimeConfig,
-  getStorageRuntimeConfig,
   type GenerationProviderName,
   type OpenAICompatibleRuntimeChannel,
 } from "./settings";
@@ -90,55 +91,9 @@ function buildPrompt(request: ImageGenerationRequest, referenceAnalysis?: string
   return parts.join("\n\n");
 }
 
-function extractImagePathname(imageUrl: string) {
-  try {
-    return new URL(imageUrl).pathname;
-  } catch {
-    return imageUrl;
-  }
-}
-
-function safeDecodePathname(value: string) {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
-
-function resolveLocalImagePath(imageUrl: string, storageLocalBaseDir: string) {
-  const clean = safeDecodePathname(extractImagePathname(imageUrl).split("?")[0].split("#")[0])
-    .replace(/\\/g, "/")
-    .replace(/^\/+/, "");
-  const publicPath = path.resolve(process.cwd(), "public", clean);
-  const localBaseDir = path.resolve(storageLocalBaseDir);
-  const localPath = path.resolve(localBaseDir, clean);
-  const publicDir = path.resolve(process.cwd(), "public");
-  const publicRelativeBase = path.relative(publicDir, localBaseDir).replace(/\\/g, "/");
-
-  if (existsSync(publicPath)) {
-    return publicPath;
-  }
-
-  if (publicRelativeBase && !publicRelativeBase.startsWith("..") && !path.isAbsolute(publicRelativeBase)) {
-    const prefix = `${publicRelativeBase.replace(/^\/+|\/+$/g, "")}/`;
-    if (clean.startsWith(prefix)) {
-      const pathInsideLocalBase = clean.slice(prefix.length);
-      const nestedLocalPath = path.resolve(localBaseDir, pathInsideLocalBase);
-      if (existsSync(nestedLocalPath)) {
-        return nestedLocalPath;
-      }
-      return nestedLocalPath;
-    }
-  }
-
-  return localPath;
-}
-
-async function readImageAsBase64Url(filePath: string, mimeType?: string | null) {
-  const buffer = await readFile(filePath);
-  const mime = mimeType || "image/png";
-  return `data:${mime};base64,${buffer.toString("base64")}`;
+async function readImageAsBase64Url(imageUrl: string, mimeType?: string | null) {
+  const stored = await readStoredImage(imageUrl, mimeType);
+  return `data:${stored.mimeType};base64,${stored.buffer.toString("base64")}`;
 }
 
 const REFERENCE_ANALYSIS_PROMPT = [
@@ -159,12 +114,10 @@ async function analyzeReferenceImages(
   }
 
   try {
-    const storageConfig = await getStorageRuntimeConfig();
     const imageContents: Array<{ type: "image_url"; image_url: { url: string } }> = [];
 
     for (const image of images) {
-      const localPath = resolveLocalImagePath(image.url, storageConfig.localBaseDir);
-      const dataUrl = await readImageAsBase64Url(localPath, image.mimeType);
+      const dataUrl = await readImageAsBase64Url(image.url, image.mimeType);
       imageContents.push({
         type: "image_url",
         image_url: { url: dataUrl },
@@ -268,15 +221,6 @@ function normalizeImageCountForModel(imageCount?: number, model?: string) {
     return 1;
   }
   return count;
-}
-
-function sanitizeUpstreamMessage(value: string) {
-  return value
-    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [redacted]")
-    .replace(/sk-[A-Za-z0-9._-]{8,}/g, "[redacted]")
-    .replace(/key-[A-Za-z0-9._-]{8,}/g, "[redacted]")
-    .replace(/authorization["']?\s*:\s*["'][^"']+["']/gi, "authorization: [redacted]")
-    .slice(0, 240);
 }
 
 async function readOpenAIError(response: Response) {
@@ -419,23 +363,25 @@ function imageFromBase64(value: string): GeneratedImagePayload {
 }
 
 async function imageFromUrl(url: string): Promise<GeneratedImagePayload> {
-  const response = await fetch(url);
-
-  if (!response.ok) {
-    throw new Error(`下载 OpenAI 生成图片失败，状态码 ${response.status}`);
+  // 中转返回的 URL 不可信：限制协议、拦截私网/元数据地址、限制体积，并确认内容确实是图片。
+  const fetched = await fetchRemoteImage(url);
+  let metadata: { format?: string } | null = null;
+  try {
+    metadata = await sharp(fetched.buffer, { failOn: "none" }).metadata();
+  } catch {
+    metadata = null;
   }
-
-  const contentType = response.headers.get("content-type") || "image/png";
-  const mimeType =
-    contentType.includes("jpeg") || contentType.includes("jpg")
+  if (!metadata?.format || !["png", "jpeg", "jpg", "webp", "gif", "avif"].includes(metadata.format)) {
+    throw new Error("上游返回的图片地址内容不是有效图片");
+  }
+  const mimeType: GeneratedImagePayload["mimeType"] =
+    metadata.format === "jpeg" || metadata.format === "jpg"
       ? "image/jpeg"
-      : contentType.includes("webp")
+      : metadata.format === "webp"
         ? "image/webp"
         : "image/png";
-
-  const arrayBuffer = await response.arrayBuffer();
   return {
-    buffer: Buffer.from(arrayBuffer),
+    buffer: fetched.buffer,
     mimeType,
   };
 }
@@ -535,12 +481,16 @@ class StabilityAIProvider implements ImageGenerationProvider {
     }
 
     if (request.referenceImages?.length) {
-      const storageConfig = await getStorageRuntimeConfig();
       const refImage = request.referenceImages[0];
-      const localPath = resolveLocalImagePath(refImage.url, storageConfig.localBaseDir);
-      const imageBuffer = await readFile(localPath);
+      let imageBuffer: Buffer;
+      try {
+        imageBuffer = (await readStoredImage(refImage.url, refImage.mimeType)).buffer;
+      } catch {
+        // 不把底层文件系统/存储错误（含服务器路径）透出给用户。
+        throw new AppError("BAD_REQUEST", "参考图读取失败，请重新上传后再试。", 400);
+      }
       const formData = new FormData();
-      formData.append("init_image", new Blob([imageBuffer]), "reference.png");
+      formData.append("init_image", new Blob([new Uint8Array(imageBuffer)]), "reference.png");
       formData.append("init_image_mode", "IMAGE_STRENGTH");
       formData.append("image_strength", "0.35");
       formData.append("text_prompts[0][text]", prompt);

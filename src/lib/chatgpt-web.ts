@@ -165,8 +165,10 @@ async function closeExistingProfileBrowsers(userDataDir: string) {
     return;
   }
 
+  // 路径通过环境变量传入而不是拼进脚本：PowerShell 双引号字符串会展开 $var / $(...)，
+  // 后台可编辑的 userDataDir 若直接内插会构成命令注入。
   const script = `
-$profilePath = [System.IO.Path]::GetFullPath(${JSON.stringify(userDataDir)})
+$profilePath = [System.IO.Path]::GetFullPath($env:IMAGE2_PROFILE_DIR)
 $target = $profilePath.TrimEnd('\\').Replace('/', '\\').ToLowerInvariant()
 Get-CimInstance Win32_Process |
   Where-Object {
@@ -185,6 +187,7 @@ Get-CimInstance Win32_Process |
     {
       timeout: 10000,
       windowsHide: true,
+      env: { ...process.env, IMAGE2_PROFILE_DIR: userDataDir },
     },
   ).catch(() => null);
 }

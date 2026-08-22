@@ -124,11 +124,22 @@ export function isOAuthProvider(value: string): value is OAuthProviderName {
   return value === "github" || value === "google";
 }
 
+let warnedMissingSiteUrl = false;
+
 /** 优先用 NEXT_PUBLIC_SITE_URL（部署方配置的公网地址），否则从代理头/请求推断。 */
 export function resolveOAuthBaseUrl(request: Request) {
   const configured = process.env.NEXT_PUBLIC_SITE_URL?.trim();
   if (configured) {
     return configured.replace(/\/+$/, "");
+  }
+  // 生产环境不从可伪造的 X-Forwarded-Host 推断站点地址（会变成开放重定向 / redirect_uri 劫持），
+  // 应显式配置 NEXT_PUBLIC_SITE_URL；这里退回请求自身 origin 并告警。开发环境为方便本地调试允许推断。
+  if (process.env.NODE_ENV === "production") {
+    if (!warnedMissingSiteUrl) {
+      warnedMissingSiteUrl = true;
+      console.warn("[oauth] 未配置 NEXT_PUBLIC_SITE_URL，第三方登录回调地址将按请求 origin 推断；请在生产环境显式配置。");
+    }
+    return new URL(request.url).origin;
   }
   const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
   if (forwardedHost) {

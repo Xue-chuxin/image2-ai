@@ -1,4 +1,5 @@
-import { createHmac, pbkdf2Sync, randomBytes } from "crypto";
+import { createHash, createHmac, pbkdf2Sync, randomBytes } from "crypto";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { redirect } from "next/navigation";
@@ -6,7 +7,7 @@ import { redirect } from "next/navigation";
 import { AppError } from "@/lib/app-error";
 import { isUsableSecret, safeEqual } from "@/lib/app-crypto";
 import { getAuthSecret } from "@/lib/auth-secret";
-import { verifyEmailCodeForRegistration } from "@/lib/email-verification";
+import { verifyEmailCodeForPasswordReset, verifyEmailCodeForRegistration } from "@/lib/email-verification";
 
 export const ADMIN_SESSION_COOKIE = "image2_admin_session";
 export const USER_SESSION_COOKIE = "image2_user_session";
@@ -26,7 +27,21 @@ type BaseSession = {
   email: string;
   role: SessionRole;
   exp: number;
+  /** 密码版本指纹（密码哈希的短摘要）：改密后旧会话立即失效。旧版会话无此字段时跳过比对。 */
+  pv?: string;
 };
+
+type SessionUser = { id: string; email: string; passwordHash?: string | null };
+
+const PASSWORD_MIN_LENGTH = 6;
+/** 密码长度上限：PBKDF2 对超长输入同样耗时，防止用超长密码制造 CPU 型拒绝服务。 */
+const PASSWORD_MAX_LENGTH = 128;
+const PBKDF2_MIN_ITERATIONS = 10000;
+const PBKDF2_MAX_ITERATIONS = 1_000_000;
+
+export function passwordVersion(passwordHash?: string | null) {
+  return createHash("sha256").update(passwordHash || "").digest("base64url").slice(0, 12);
+}
 
 export type AdminSession = BaseSession & {
   role: "ADMIN";
@@ -72,6 +87,12 @@ function shouldUseSecureSessionCookie(request?: Request) {
     return false;
   }
 
+  // 生产环境默认 secure，避免反向代理未透传 x-forwarded-proto 时把会话 Cookie 降级到明文 HTTP；
+  // 确需纯 HTTP 内网访问时显式设置 AUTH_COOKIE_SECURE=false。
+  if (process.env.NODE_ENV === "production") {
+    return true;
+  }
+
   const forwardedProto = request?.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
   if (forwardedProto) {
     return forwardedProto === "https";
@@ -81,11 +102,11 @@ function shouldUseSecureSessionCookie(request?: Request) {
     try {
       return new URL(request.url).protocol === "https:";
     } catch {
-      return process.env.NODE_ENV === "production";
+      return false;
     }
   }
 
-  return process.env.NODE_ENV === "production";
+  return false;
 }
 
 export function getSessionCookieOptions(request: Request | undefined, maxAge: number) {
@@ -110,7 +131,14 @@ function parseSession(value: string | undefined, expectedRole: SessionRole) {
 
   try {
     const payload = JSON.parse(Buffer.from(payloadValue, "base64url").toString("utf8")) as BaseSession;
-    if (payload.role !== expectedRole || payload.exp < Math.floor(Date.now() / 1000)) {
+    if (
+      !payload ||
+      typeof payload.userId !== "string" ||
+      typeof payload.email !== "string" ||
+      typeof payload.exp !== "number" ||
+      payload.role !== expectedRole ||
+      payload.exp < Math.floor(Date.now() / 1000)
+    ) {
       return null;
     }
     return payload;
@@ -119,13 +147,54 @@ function parseSession(value: string | undefined, expectedRole: SessionRole) {
   }
 }
 
+/**
+ * 会话二次校验（按请求记忆化）：会话本身是无状态 HMAC，仅靠签名无法撤销。
+ * 这里回源确认用户仍存在、角色未变、密码未改，使"删除用户 / 降级管理员 / 修改密码"立即生效。
+ */
+const loadSessionUserState = cache(async (userId: string) => {
+  if (!process.env.DATABASE_URL) {
+    return undefined;
+  }
+  const { prisma } = await import("@/lib/db");
+  return prisma.user.findUnique({
+    where: { id: userId },
+    select: { role: true, passwordHash: true },
+  });
+});
+
+async function validateSessionAgainstDatabase<T extends BaseSession>(session: T | null): Promise<T | null> {
+  if (!session) {
+    return null;
+  }
+  let state: Awaited<ReturnType<typeof loadSessionUserState>>;
+  try {
+    state = await loadSessionUserState(session.userId);
+  } catch {
+    // 数据库抖动时保持旧行为（仅凭签名），避免全站登出。
+    return session;
+  }
+  if (state === undefined) {
+    return session;
+  }
+  if (!state || state.role !== session.role) {
+    return null;
+  }
+  if (session.pv && session.pv !== passwordVersion(state.passwordHash)) {
+    return null;
+  }
+  return session;
+}
+
 function normalizeEmail(email: string) {
   return email.trim().toLowerCase();
 }
 
 function assertPasswordUsable(password: string) {
-  if (password.length < 6) {
-    throw new AppError("BAD_REQUEST", "密码至少需要 6 位。", 400);
+  if (password.length < PASSWORD_MIN_LENGTH) {
+    throw new AppError("BAD_REQUEST", `密码至少需要 ${PASSWORD_MIN_LENGTH} 位。`, 400);
+  }
+  if (password.length > PASSWORD_MAX_LENGTH) {
+    throw new AppError("BAD_REQUEST", `密码最多 ${PASSWORD_MAX_LENGTH} 位。`, 400);
   }
 }
 
@@ -150,34 +219,45 @@ export function verifyPassword(password: string, storedHash?: string | null) {
     return false;
   }
 
+  if (typeof password !== "string" || password.length > PASSWORD_MAX_LENGTH) {
+    return false;
+  }
+
   const [method, iterationsValue, salt, expectedHash] = storedHash.split("$");
   if (method !== "pbkdf2" || !iterationsValue || !salt || !expectedHash) {
     return false;
   }
 
-  const hash = pbkdf2Sync(password, salt, Number(iterationsValue), 32, "sha256").toString("hex");
+  const iterations = Number(iterationsValue);
+  if (!Number.isInteger(iterations) || iterations < PBKDF2_MIN_ITERATIONS || iterations > PBKDF2_MAX_ITERATIONS) {
+    return false;
+  }
+
+  const hash = pbkdf2Sync(password, salt, iterations, 32, "sha256").toString("hex");
   return safeEqual(hash, expectedHash);
 }
 
-export function createAdminSessionValue(user: { id: string; email: string }) {
+export function createAdminSessionValue(user: SessionUser) {
   return createSessionValue({
     userId: user.id,
     email: user.email,
     role: "ADMIN",
+    ...(user.passwordHash !== undefined ? { pv: passwordVersion(user.passwordHash) } : {}),
   });
 }
 
-export function createUserSessionValue(user: { id: string; email: string }) {
+export function createUserSessionValue(user: SessionUser) {
   return createSessionValue({
     userId: user.id,
     email: user.email,
     role: "USER",
+    ...(user.passwordHash !== undefined ? { pv: passwordVersion(user.passwordHash) } : {}),
   });
 }
 
 export function setAdminSessionCookie(
   response: NextResponse,
-  user: { id: string; email: string },
+  user: SessionUser,
   request?: Request,
 ) {
   response.cookies.set(
@@ -189,7 +269,7 @@ export function setAdminSessionCookie(
 
 export function setUserSessionCookie(
   response: NextResponse,
-  user: { id: string; email: string },
+  user: SessionUser,
   request?: Request,
 ) {
   response.cookies.set(
@@ -209,12 +289,14 @@ export function clearUserSessionCookie(response: NextResponse, request?: Request
 
 export async function getAdminSession(): Promise<AdminSession | null> {
   const cookieStore = await cookies();
-  return parseSession(cookieStore.get(ADMIN_SESSION_COOKIE)?.value, "ADMIN") as AdminSession | null;
+  const session = parseSession(cookieStore.get(ADMIN_SESSION_COOKIE)?.value, "ADMIN") as AdminSession | null;
+  return validateSessionAgainstDatabase(session);
 }
 
 export async function getUserSession(): Promise<UserSession | null> {
   const cookieStore = await cookies();
-  return parseSession(cookieStore.get(USER_SESSION_COOKIE)?.value, "USER") as UserSession | null;
+  const session = parseSession(cookieStore.get(USER_SESSION_COOKIE)?.value, "USER") as UserSession | null;
+  return validateSessionAgainstDatabase(session);
 }
 
 export async function requireAdmin() {
@@ -365,6 +447,52 @@ export async function changePasswordForSession({
 
   if (!verifyPassword(currentPassword, user.passwordHash)) {
     throw new AppError("UNAUTHORIZED", "当前密码不正确。", 401);
+  }
+
+  const passwordHash = hashPassword(newPassword);
+  await prisma.user.update({
+    where: {
+      id: user.id,
+    },
+    data: {
+      passwordHash,
+    },
+  });
+
+  // 返回新密码版本的用户信息，调用方据此为当前设备重新签发会话；其它设备的旧会话随即失效。
+  return { id: user.id, email: user.email || "", passwordHash };
+}
+
+/**
+ * 通过邮箱验证码重置密码（忘记密码 / OAuth 用户首次设置密码）。
+ * 成功后密码版本变化，该账号所有已登录设备的会话立即失效。
+ */
+export async function resetPasswordWithEmailCode({
+  email: emailInput,
+  code,
+  newPassword,
+}: {
+  email: string;
+  code: string;
+  newPassword: string;
+}) {
+  assertDatabaseConfigured();
+  assertPasswordUsable(newPassword);
+
+  const email = await verifyEmailCodeForPasswordReset(emailInput, code);
+  const { prisma } = await import("@/lib/db");
+  const user = await prisma.user.findUnique({
+    where: {
+      email,
+    },
+    select: {
+      id: true,
+    },
+  });
+
+  if (!user) {
+    // 验证码只会发给已注册邮箱，这里理论上不可达；统一用验证码错误口径避免暴露注册状态。
+    throw new AppError("UNAUTHORIZED", "邮箱验证码不正确。", 401);
   }
 
   await prisma.user.update({

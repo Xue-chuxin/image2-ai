@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { IMAGE_GALLERY_CATEGORIES } from "@/lib/image-categories";
+import { publicDisplayName } from "@/lib/public-display";
 
 export const GALLERY_CATEGORIES = [...IMAGE_GALLERY_CATEGORIES];
 
@@ -26,7 +27,6 @@ export type GalleryImageView = {
   category: string;
   tags: string[];
   authorName: string;
-  authorEmail: string | null;
   sourceName: string | null;
   sourceUrl: string | null;
   isPublic: boolean;
@@ -38,6 +38,7 @@ export type GalleryImageView = {
 };
 
 export type AdminGalleryImageView = GalleryImageView & {
+  authorEmail: string | null;
   jobStatus: string;
   creditCost: number;
   userId: string;
@@ -165,7 +166,7 @@ function toGalleryImageView(image: any): GalleryImageView {
   const promptZh = image.job?.polishedPromptZh || image.job?.originalInput || "";
   const promptEn = image.job?.polishedPromptEn || null;
   const negativePrompt = image.job?.negativePrompt || null;
-  const authorName = image.job?.user?.displayName || image.job?.user?.email || "创作者";
+  const authorName = publicDisplayName(image.job?.user?.displayName, image.job?.user?.email);
   const category = inferGalleryCategory(promptZh, promptEn, negativePrompt);
 
   return {
@@ -189,7 +190,6 @@ function toGalleryImageView(image: any): GalleryImageView {
     category,
     tags: [category, image.job?.ratio || "1:1", image.job?.provider || "openai"],
     authorName,
-    authorEmail: image.job?.user?.email || null,
     sourceName: "用户公开作品",
     sourceUrl: null,
     isPublic: Boolean(image.isPublic),
@@ -223,7 +223,6 @@ function toCuratedGalleryImageView(image: any): GalleryImageView {
     category: image.category || "其他",
     tags: parseTags(image.tags),
     authorName: image.authorName || "造图台",
-    authorEmail: null,
     sourceName: image.sourceName || "运营精选",
     sourceUrl: image.sourceUrl || null,
     isPublic: Boolean(image.isActive && !image.isDeleted && !image.takenDownAt),
@@ -240,6 +239,7 @@ function toAdminGalleryImageView(image: any): AdminGalleryImageView {
 
   return {
     ...view,
+    authorEmail: image.job?.user?.email || null,
     jobStatus: image.job?.status || "UNKNOWN",
     creditCost: image.job?.creditCost || 0,
     userId: image.job?.userId || "",
@@ -254,6 +254,7 @@ function toAdminCuratedGalleryImageView(image: any): AdminCuratedGalleryImageVie
   };
 }
 
+/** 公开画廊搜索条件：不包含作者邮箱，避免未登录用户通过搜索枚举/确认邮箱。 */
 function buildSearchWhere(query: string) {
   return [
     {
@@ -308,6 +309,13 @@ function buildSearchWhere(query: string) {
         },
       },
     },
+  ];
+}
+
+/** 管理后台搜索条件：在公开条件基础上追加作者邮箱匹配。 */
+function buildAdminSearchWhere(query: string) {
+  return [
+    ...buildSearchWhere(query),
     {
       job: {
         is: {
@@ -472,7 +480,7 @@ export async function listAdminGalleryImages({ q, status, limit }: GalleryQuery 
   const images = await prisma.generatedImage.findMany({
     where: {
       ...statusWhere,
-      ...(cleanQuery ? { OR: buildSearchWhere(cleanQuery) } : {}),
+      ...(cleanQuery ? { OR: buildAdminSearchWhere(cleanQuery) } : {}),
     },
     include: galleryInclude,
     orderBy: {

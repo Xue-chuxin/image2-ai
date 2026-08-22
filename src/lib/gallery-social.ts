@@ -1,3 +1,4 @@
+import { publicDisplayName } from "@/lib/public-display";
 import { prisma } from "@/lib/db";
 import { AppError } from "@/lib/app-error";
 import { checkModerationText } from "@/lib/moderation";
@@ -13,7 +14,7 @@ async function resolveActorName(userId: string): Promise<string> {
     where: { id: userId },
     select: { displayName: true, email: true },
   });
-  return user?.displayName?.trim() || user?.email?.split("@")[0] || "有人";
+  return publicDisplayName(user?.displayName, user?.email, "有人");
 }
 
 const SOCIAL_SOURCE_TYPES: GallerySourceType[] = ["generated", "curated"];
@@ -156,7 +157,7 @@ function toCommentView(comment: any, currentUserId: string | null): GalleryComme
   return {
     id: comment.id,
     content: comment.content,
-    authorName: comment.user?.displayName || comment.user?.email || "用户",
+    authorName: publicDisplayName(comment.user?.displayName, comment.user?.email, "用户"),
     authorAvatar: comment.user?.avatarUrl || null,
     isOwn: Boolean(currentUserId) && comment.userId === currentUserId,
     createdAt: comment.createdAt.toISOString(),
@@ -213,7 +214,7 @@ export async function addComment(
   // 尽力通知作者（仅 generated 作品有作者；失败不影响评论）。
   await notifyGalleryOwner({
     actorId: userId,
-    actorName: comment.user?.displayName?.trim() || comment.user?.email?.split("@")[0] || "有人",
+    actorName: publicDisplayName(comment.user?.displayName, comment.user?.email, "有人"),
     sourceType,
     imageId,
     kind: "comment",

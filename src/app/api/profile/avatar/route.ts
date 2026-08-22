@@ -14,6 +14,7 @@ export async function POST(request: Request) {
   }
 
   const rateLimit = checkRateLimit(request, `upload:avatar:${session.userId}`, {
+    perUser: true,
     limit: 12,
     windowMs: 10 * 60 * 1000,
   });

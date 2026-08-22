@@ -79,6 +79,7 @@ export async function POST(request: Request) {
 
   const membership = await getMembershipContext(session.userId);
   const rateLimit = checkRateLimit(request, `generation:create:${session.userId}`, {
+    perUser: true,
     limit: resolveMembershipRateLimit(10, membership),
     windowMs: 10 * 60 * 1000,
   });

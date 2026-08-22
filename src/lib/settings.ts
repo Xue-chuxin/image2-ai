@@ -175,6 +175,8 @@ export type ChatGPTWebRuntimeConfig = {
 export type StorageRuntimeConfig = {
   provider: StorageProviderName;
   localBaseDir: string;
+  /** 私有文件（支付凭证等）的本地根目录，永远不在 public/ 之下，只能经 /storage 路由鉴权读取。 */
+  localPrivateBaseDir: string;
   publicBaseUrl: string;
   generatedPrefix: string;
   uploadsPrefix: string;
@@ -945,6 +947,21 @@ function resolveStorageLocalBaseDir(value: string) {
   return path.isAbsolute(value) ? value : path.resolve(process.cwd(), value);
 }
 
+/**
+ * 私有文件根目录：优先 STORAGE_LOCAL_PRIVATE_DIR；否则若 localBaseDir 不在 public/ 内则复用它，
+ * 在 public/ 内则落到 <cwd>/storage/private，避免 Next 静态文件服务绕过鉴权直接暴露支付凭证。
+ */
+function resolveStorageLocalPrivateBaseDir(localBaseDir: string) {
+  const configured = process.env.STORAGE_LOCAL_PRIVATE_DIR?.trim();
+  if (configured) {
+    return resolveStorageLocalBaseDir(configured);
+  }
+  const publicDir = path.resolve(process.cwd(), "public");
+  const resolved = path.resolve(localBaseDir);
+  const insidePublic = resolved === publicDir || resolved.startsWith(`${publicDir}${path.sep}`);
+  return insidePublic ? path.resolve(process.cwd(), "storage", "private") : resolved;
+}
+
 // 配置行内存缓存：单进程部署下把"每个 getter 一次整表查询"收敛为 30 秒一次。
 // 异常时不写缓存，返回过期旧值兜底（stale-on-error），避免数据库抖动让全站配置瞬间回落默认值。
 const SETTINGS_CACHE_TTL_MS = 30_000;
@@ -1606,6 +1623,7 @@ export async function getStorageRuntimeConfig(): Promise<StorageRuntimeConfig> {
   return {
     provider: settings.storageProvider,
     localBaseDir: resolveStorageLocalBaseDir(settings.storageLocalBaseDir),
+    localPrivateBaseDir: resolveStorageLocalPrivateBaseDir(resolveStorageLocalBaseDir(settings.storageLocalBaseDir)),
     publicBaseUrl: settings.storagePublicBaseUrl,
     generatedPrefix: settings.storageGeneratedPrefix,
     uploadsPrefix: settings.storageUploadsPrefix,

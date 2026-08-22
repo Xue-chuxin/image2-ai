@@ -52,3 +52,21 @@ export function toPublicChineseTags(values: string[], fallbackValues: string[] =
 
   return Array.from(new Set(tags)).slice(0, limit);
 }
+
+/**
+ * 对外展示的用户名称：优先昵称，否则只取邮箱 @ 前的本地部分并做脱敏，绝不返回完整邮箱。
+ */
+export function publicDisplayName(displayName?: string | null, email?: string | null, fallback = "创作者") {
+  const name = displayName?.trim();
+  if (name) {
+    return name;
+  }
+  const local = (email || "").split("@")[0]?.trim() || "";
+  if (!local) {
+    return fallback;
+  }
+  if (local.length <= 2) {
+    return `${local[0]}**`;
+  }
+  return `${local.slice(0, 2)}***${local.slice(-1)}`;
+}

@@ -1,3 +1,4 @@
+import { describeUpstreamFailure } from "@/lib/upstream-error";
 import { getDeepSeekRuntimeConfig } from "@/lib/settings";
 
 export type AssistantRole = "user" | "assistant";
@@ -114,8 +115,7 @@ export async function runAssistantChat(messages: AssistantMessage[]): Promise<As
     });
 
     if (!response.ok) {
-      const message = await response.text();
-      throw new Error(message || `DeepSeek 请求失败：${response.status}`);
+      throw new Error(await describeUpstreamFailure("DeepSeek", response));
     }
 
     const data = (await response.json()) as DeepSeekChatResponse;

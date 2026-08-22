@@ -51,7 +51,7 @@ export async function POST(request: Request) {
       }
       await markAdminLoggedIn(admin.id);
       const response = consoleOk({ accessToken: "cookie-session" });
-      setAdminSessionCookie(response, { id: admin.id, email: admin.email }, request);
+      setAdminSessionCookie(response, { id: admin.id, email: admin.email, passwordHash: admin.passwordHash }, request);
       return response;
     }
 
@@ -65,7 +65,7 @@ export async function POST(request: Request) {
       return consoleOk({ twoFactorRequired: true });
     }
     const response = consoleOk({ accessToken: "cookie-session" });
-    setUserSessionCookie(response, { id: user.id, email: user.email || email }, request);
+    setUserSessionCookie(response, { id: user.id, email: user.email || email, passwordHash: user.passwordHash }, request);
     return response;
   } catch (error) {
     return consoleError(getAppErrorMessage(error, "登录失败，请稍后再试。"), getAppErrorStatus(error, 500));

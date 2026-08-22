@@ -19,10 +19,21 @@ export async function POST(request: Request) {
   const payload = (await request.json().catch(() => null)) as EmailCodePayload | null;
   const email = normalizeEmail(payload?.email);
   const purpose = payload?.purpose === "password_reset" ? "password_reset" : "register";
-  const rateLimit = checkRateLimit(request, `auth:email-code:${email || "unknown"}`, {
-    limit: 5,
-    windowMs: 10 * 60 * 1000,
-  });
+  // 先按邮箱限流（5 次/10 分钟），再按来源整体限流（20 次/10 分钟），
+  // 避免同一来源换不同邮箱无限触发发信（邮件轰炸 / SMTP 成本）。
+  const rateLimit = (() => {
+    const perEmail = checkRateLimit(request, `auth:email-code:${email || "unknown"}`, {
+      limit: 5,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!perEmail.ok) {
+      return perEmail;
+    }
+    return checkRateLimit(request, "auth:email-code", {
+      limit: 20,
+      windowMs: 10 * 60 * 1000,
+    });
+  })();
 
   if (!rateLimit.ok) {
     return NextResponse.json(

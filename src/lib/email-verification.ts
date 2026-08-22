@@ -43,10 +43,6 @@ function generateCode() {
 export async function sendEmailVerificationCode(emailInput: unknown, purpose: EmailVerificationPurpose = "register") {
   const email = assertEmail(emailInput);
 
-  if (purpose !== "register") {
-    throw new AppError("BAD_REQUEST", "当前仅支持发送注册验证码。", 400);
-  }
-
   const existingUser = await prisma.user.findUnique({
     where: {
       email,
@@ -56,11 +52,22 @@ export async function sendEmailVerificationCode(emailInput: unknown, purpose: Em
     },
   });
 
-  if (existingUser?.role === "ADMIN") {
-    throw new AppError("FORBIDDEN", "管理员账号请前往后台登录。", 403);
-  }
-  if (existingUser) {
-    throw new AppError("CONFLICT", "该邮箱已注册，请直接登录。", 409);
+  if (purpose === "password_reset") {
+    // 找回密码：邮箱未注册时静默返回成功（不真正发信），避免通过该接口探测邮箱是否已注册。
+    // 管理员账号同样允许通过邮箱找回（后台登录入口不同，但账号体系相同）。
+    if (!existingUser) {
+      return {
+        email,
+        expiresAt: new Date(Date.now() + CODE_TTL_MS),
+      };
+    }
+  } else {
+    if (existingUser?.role === "ADMIN") {
+      throw new AppError("FORBIDDEN", "管理员账号请前往后台登录。", 403);
+    }
+    if (existingUser) {
+      throw new AppError("CONFLICT", "该邮箱已注册，请直接登录。", 409);
+    }
   }
 
   const now = new Date();
@@ -122,6 +129,14 @@ export async function sendEmailVerificationCode(emailInput: unknown, purpose: Em
 }
 
 export async function verifyEmailCodeForRegistration(emailInput: unknown, codeInput: unknown) {
+  return verifyEmailCode(emailInput, codeInput, "register");
+}
+
+export async function verifyEmailCodeForPasswordReset(emailInput: unknown, codeInput: unknown) {
+  return verifyEmailCode(emailInput, codeInput, "password_reset");
+}
+
+async function verifyEmailCode(emailInput: unknown, codeInput: unknown, purpose: EmailVerificationPurpose) {
   const email = assertEmail(emailInput);
   const code = normalizeCode(codeInput);
 
@@ -135,7 +150,7 @@ export async function verifyEmailCodeForRegistration(emailInput: unknown, codeIn
   const record = await prisma.emailVerificationCode.findFirst({
     where: {
       email,
-      purpose: "register",
+      purpose,
       consumedAt: null,
     },
     orderBy: {
@@ -171,7 +186,7 @@ export async function verifyEmailCodeForRegistration(emailInput: unknown, codeIn
     throw new AppError("BAD_REQUEST", "邮箱验证码错误次数过多，请重新获取。", 400);
   }
 
-  const expectedHash = hashVerificationCode(email, "register", code);
+  const expectedHash = hashVerificationCode(email, purpose, code);
   if (!safeEqual(expectedHash, record.codeHash)) {
     await prisma.emailVerificationCode.update({
       where: {

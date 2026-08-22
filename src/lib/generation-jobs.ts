@@ -405,13 +405,29 @@ export async function executeGenerationJob(jobId: string, userId: string) {
     return initialJob ? serializeJob(initialJob) : null;
   }
 
-  const activeJob = await prisma.generationJob.update({
+  // 状态守卫：只有仍处于活跃态的任务才能进入 GENERATING，避免与 stale 回收 / 取消并发时
+  // 把已 FAILED（且已退款）的任务重新拉回执行链路，造成重复扣费。
+  const claimed = await prisma.generationJob.updateMany({
     where: {
       id: jobId,
+      status: {
+        in: [...ACTIVE_GENERATION_STATUSES],
+      },
     },
     data: {
       status: "GENERATING",
       errorMessage: null,
+    },
+  });
+
+  if (claimed.count === 0) {
+    const currentJob = await getJobForExecution(jobId, userId);
+    return currentJob ? serializeJob(currentJob) : null;
+  }
+
+  const activeJob = await prisma.generationJob.findUniqueOrThrow({
+    where: {
+      id: jobId,
     },
     include: generationJobInclude,
   });
@@ -420,14 +436,21 @@ export async function executeGenerationJob(jobId: string, userId: string) {
     const provider = await getImageGenerationProvider(activeJob.provider as GenerationProviderName);
     const result = await provider.generate(toGenerationRequest(activeJob));
 
-    await prisma.generationJob.update({
+    const uploading = await prisma.generationJob.updateMany({
       where: {
         id: jobId,
+        status: "GENERATING",
       },
       data: {
         status: "UPLOADING",
       },
     });
+
+    if (uploading.count === 0) {
+      // 生成期间任务已被其它路径（stale 回收、取消）终结并退款，不再落图、不再扣费。
+      const currentJob = await getJobForExecution(jobId, userId);
+      return currentJob ? serializeJob(currentJob) : null;
+    }
 
     for (const [index, image] of result.images.entries()) {
       const storedImage = await saveGeneratedImage(jobId, index, image.buffer, image.mimeType);
@@ -456,17 +479,26 @@ export async function executeGenerationJob(jobId: string, userId: string) {
       return latestJob ? serializeJob(latestJob) : null;
     }
 
-    await spendReservedCreditsForJob(userId, activeJob.creditCost, jobId);
-
-    const completedJob = await prisma.generationJob.update({
+    const completed = await prisma.generationJob.updateMany({
       where: {
         id: jobId,
+        status: "UPLOADING",
       },
       data: {
         status: "COMPLETED",
         provider: result.provider,
         providerRequestId: result.model,
         errorMessage: null,
+      },
+    });
+
+    if (completed.count > 0) {
+      await spendReservedCreditsForJob(userId, activeJob.creditCost, jobId);
+    }
+
+    const completedJob = await prisma.generationJob.findUniqueOrThrow({
+      where: {
+        id: jobId,
       },
       include: generationJobInclude,
     });
@@ -560,25 +592,47 @@ function scheduleGenerationJob(jobId: string, userId: string, provider?: Generat
 }
 
 async function resetGenerationJobForRetry(job: { id: string; userId: string; creditCost: number }) {
-  await reserveCreditsForJob(job.userId, job.creditCost, job.id);
-
-  await prisma.$transaction(async (tx) => {
-    await tx.generatedImage.deleteMany({
-      where: {
-        jobId: job.id,
+  // 先原子地把 FAILED/CANCELED 翻转为 QUEUED，只有抢到翻转的那一次请求才去冻结积分，
+  // 避免并发重试（用户双击 / 用户+管理员）对同一任务重复冻结积分。
+  const transitioned = await prisma.generationJob.updateMany({
+    where: {
+      id: job.id,
+      status: {
+        in: ["FAILED", "CANCELED"],
       },
-    });
+    },
+    data: {
+      status: "QUEUED",
+      errorMessage: null,
+      providerRequestId: null,
+    },
+  });
 
-    await tx.generationJob.update({
+  if (transitioned.count === 0) {
+    throw new AppError("CONFLICT", "任务正在处理中，请勿重复重试。", 409);
+  }
+
+  try {
+    await reserveCreditsForJob(job.userId, job.creditCost, job.id);
+  } catch (error) {
+    // 积分不足等情况：把任务恢复为 FAILED，避免留下一个未冻结积分的 QUEUED 任务。
+    await prisma.generationJob.updateMany({
       where: {
         id: job.id,
+        status: "QUEUED",
       },
       data: {
-        status: "QUEUED",
-        errorMessage: null,
-        providerRequestId: null,
+        status: "FAILED",
+        errorMessage: getErrorMessage(error),
       },
     });
+    throw error;
+  }
+
+  await prisma.generatedImage.deleteMany({
+    where: {
+      jobId: job.id,
+    },
   });
 }
 

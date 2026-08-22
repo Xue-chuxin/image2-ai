@@ -20,6 +20,7 @@ export async function POST(request: Request) {
   }
 
   const rateLimit = checkRateLimit(request, `prompt:polish:${session.userId}`, {
+    perUser: true,
     limit: 20,
     windowMs: 10 * 60 * 1000,
   });

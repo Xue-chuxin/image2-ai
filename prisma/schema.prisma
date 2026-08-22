@@ -266,6 +266,7 @@ model GeneratedImage {
   job             GenerationJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
   createdAt       DateTime      @default(now())
 
+  @@index([jobId])
   @@index([isPublic, createdAt])
   @@index([isDeleted])
   @@index([publishedAt])

@@ -130,6 +130,7 @@ async function serveObjectStorageFile(request: Request, config: StorageRuntimeCo
     "Cache-Control": policy.cacheControl,
     "Content-Length": String(contentLength),
     "Content-Type": object.contentType || getContentType(key),
+    "X-Content-Type-Options": "nosniff",
   });
   if (lastModified) {
     headers.set("Last-Modified", lastModified);
@@ -163,7 +164,14 @@ async function serveStorageFile(request: Request, { params }: { params: Promise<
     return serveObjectStorageFile(request, config, requestedPath, policy);
   }
 
-  const resolved = resolveStorageFile(config.localBaseDir, requestedPath);
+  // 私有文件（支付凭证）优先从私有目录读取；找不到时回退旧目录以兼容历史文件。
+  let resolved = resolveStorageFile(policy.sensitive ? config.localPrivateBaseDir : config.localBaseDir, requestedPath);
+  if (resolved && policy.sensitive && config.localPrivateBaseDir !== config.localBaseDir) {
+    const exists = await stat(resolved.filePath).then((s) => s.isFile()).catch(() => false);
+    if (!exists) {
+      resolved = resolveStorageFile(config.localBaseDir, requestedPath);
+    }
+  }
 
   if (!resolved) {
     return jsonNoStore({ ok: false, error: "文件路径无效。" }, 400);
@@ -203,6 +211,7 @@ async function serveStorageFile(request: Request, { params }: { params: Promise<
       "Content-Length": String(fileStat.size),
       "Content-Type": getContentType(resolved.filePath),
       "Last-Modified": lastModified,
+      "X-Content-Type-Options": "nosniff",
     });
     if (!policy.sensitive) {
       headers.set("ETag", etag);

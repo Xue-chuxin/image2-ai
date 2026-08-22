@@ -14,6 +14,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
 
   const rateLimit = checkRateLimit(request, `generation:retry:${session.userId}`, {
+    perUser: true,
     limit: 10,
     windowMs: 10 * 60 * 1000,
   });

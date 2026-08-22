@@ -265,6 +265,14 @@ export function SignInForm({
         <Link href={switchHref} className="ml-1 font-semibold text-brand-600 transition hover:text-brand-500">
           {isRegister ? "去登录" : "去注册"}
         </Link>
+        {!isRegister ? (
+          <>
+            <span className="mx-2 text-ink-faint">·</span>
+            <Link href="/reset-password" className="font-semibold text-brand-600 transition hover:text-brand-500">
+              忘记密码
+            </Link>
+          </>
+        ) : null}
       </p>
 
       {oauthProviders.length ? (
