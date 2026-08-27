@@ -51,13 +51,45 @@ ADMIN_EMAIL="admin@example.com"
 ADMIN_PASSWORD="replace-with-a-strong-password"
 ```
 
-For OpenAI official image generation:
+For the official OpenAI image provider, the legacy environment-variable configuration is:
 
 ```env
-OPENAI_API_KEY=""
-OPENAI_IMAGE_MODEL="gpt-image-2"
+OPENAI_API_KEY="<your-openai-api-key>"
+OPENAI_IMAGE_MODEL="<your-image-model>"
 DEFAULT_GENERATION_PROVIDER="openai"
 ```
+
+These variables work together as follows:
+
+- `OPENAI_API_KEY` provides the API key for the legacy/default OpenAI channel.
+- `OPENAI_IMAGE_MODEL` selects the image model used by that channel.
+- `DEFAULT_GENERATION_PROVIDER="openai"` selects the OpenAI image-generation provider.
+
+### OpenAI-compatible providers
+
+For an OpenAI-compatible relay or third-party provider, create an OpenAI-compatible channel in the **Admin Settings**. Configure the channel's API key, model, and Base URL there. For example:
+
+```text
+Base URL: https://<provider-host>/v1
+Model: <your-image-model>
+API Key: <your-provider-api-key>
+```
+
+The Base URL should point to the provider's OpenAI-compatible API root. The official OpenAI default is:
+
+```text
+https://api.openai.com/v1
+```
+
+When at least one OpenAI-compatible channel is saved, the application uses those saved channels (in priority order) instead of the legacy `OPENAI_API_KEY` / `OPENAI_IMAGE_MODEL` fallback configuration. When no compatible channels are saved, the application falls back to the legacy OpenAI configuration shown above.
+
+### Configuration priority
+
+For settings that support both Admin Settings and environment variables, a saved value in **Admin Settings** takes priority over the corresponding environment variable. Environment variables are used as fallbacks when no saved admin value is available. OpenAI-compatible channel details are stored as channel configuration in Admin Settings; the legacy environment variables are used when no compatible channel configuration is saved.
+
+Keep API keys and other provider credentials on the server side. The frontend should call this application's own API and should **not** call OpenAI or another third-party model endpoint directly. Never expose a real API key in `README.md`, `README_EN.md`, `.env.example`, frontend code, or committed configuration.
+
+The `chatgpt_web` provider is an experimental placeholder intended for local or internal testing. It is disabled by default when not configured and is **not recommended as a production default**.
 
 For DeepSeek prompt polishing:
 
